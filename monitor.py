@@ -14,6 +14,7 @@ import binascii
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import sys
@@ -275,11 +276,21 @@ def gdelt_source(q: dict, get=http_get):
     return fetch
 
 
-def gnews_source(q: dict, get=http_get):
+def gnews_source(q: dict, get=http_get, catchup: int = 0):
+    """The time limit must come first: at the end of a long search Google ignores it.
+    Results are capped at 100 and not in date order, so after a gap the wider search is
+    an extra one; widening the normal search would push recent headlines out."""
     def fetch(t0: datetime) -> list[dict]:
-        params = {"q": q["query"], "hl": q.get("hl", "en-US"), "gl": q.get("gl", "US"),
-                  "ceid": q.get("ceid", "US:en")}
-        return parse_feed(get(f"{GNEWS_URL}?{urllib.parse.urlencode(params)}"), t0)
+        hours = q.get("hours", 2)
+        items, seen = [], set()
+        for h in [hours] + ([catchup] if catchup > hours else []):
+            params = {"q": f"when:{h}h {q['query']}", "hl": q.get("hl", "en-US"), "gl": q.get("gl", "US"),
+                      "ceid": q.get("ceid", "US:en")}
+            for it in parse_feed(get(f"{GNEWS_URL}?{urllib.parse.urlencode(params)}"), t0):
+                if it["title"] not in seen:
+                    seen.add(it["title"])
+                    items.append(it)
+        return items
     return fetch
 
 
@@ -292,12 +303,12 @@ def rss_source(f: dict, get=http_get):
     return fetch
 
 
-def build_news_sources(cfg: dict, get=http_get) -> list[tuple[str, dict, callable]]:
+def build_news_sources(cfg: dict, get=http_get, catchup: int = 0) -> list[tuple[str, dict, callable]]:
     out = []
     for q in cfg.get("gdelt", []):
         out.append((f"gdelt:{q['name']}", q, gdelt_source(q, get)))
     for q in cfg.get("google_news", []):
-        out.append((f"gnews:{q['name']}", q, gnews_source(q, get)))
+        out.append((f"gnews:{q['name']}", q, gnews_source(q, get, catchup)))
     for f in cfg.get("rss", []):
         out.append((f"rss:{f['name']}", f, rss_source(f, get)))
     return out
@@ -336,7 +347,15 @@ def load_json(path: Path, default):
 
 def empty_state() -> dict:
     return {"seen": {}, "czibs": {}, "pages": {}, "last_alert": {}, "sources_init": [], "stories": [],
-            "last_digest": "", "failures": {}, "initialised": False}
+            "last_digest": "", "failures": {}, "initialised": False, "runs": [], "building": {}}
+
+
+def catchup_hours(state: dict, t0: datetime) -> int:
+    """0 in normal running; after a gap of more than 1h45, the hours to look back (max 24)."""
+    if not state.get("runs"):
+        return 0
+    gap = (t0 - parse_iso(state["runs"][-1])).total_seconds() / 3600
+    return min(24, math.ceil(gap) + 1) if gap > 1.75 else 0
 
 
 # ---------- alerts ----------
@@ -369,7 +388,7 @@ def run(cfg: dict, state: dict, news_sources, easa=None, page_get=None,
     state.setdefault("sources_init", [])
     warmup = not state.get("initialised")
     events, triggers, alerts, errors, status = [], [], [], [], []
-    max_age = timedelta(hours=s.get("max_age_hours", 6))
+    max_age = timedelta(hours=max(s.get("max_age_hours", 6), catchup_hours(state, t0)))
     story_thr = s.get("story_similarity", 0.6)
     max_checks = s.get("max_date_checks", 25)
     checks = {"done": 0, "stale": 0, "unknown": 0}
@@ -440,15 +459,25 @@ def run(cfg: dict, state: dict, news_sources, easa=None, page_get=None,
         status.append(f"date check: {checks['done']} checked, {checks['stale']} old articles dropped, "
                       f"{checks['unknown']} could not be verified")
 
+    # Security items build up over cluster_minutes, so the alert doesn't depend on run frequency
+    window = timedelta(minutes=s.get("cluster_minutes", 60))
+    building = state.setdefault("building", {})
+    for region in list(building):
+        building[region] = [x for x in building[region] if t0 - parse_iso(x) < window]
+        if not building[region]:
+            del building[region]
     cooldown = timedelta(minutes=s["cooldown_minutes"])
+    news_alerts = []
     for region, evs in by_region.items():
         highs = [e for e in evs if e["severity"] == "high"]
         if highs:
             reason = "aviation"
-        elif len(evs) >= s["cluster_threshold"]:
+        elif len(building.get(region, [])) + len(evs) >= s["cluster_threshold"]:
             reason = "security-cluster"
         else:
+            building.setdefault(region, []).extend([iso(t0)] * len(evs))
             continue
+        building.pop(region, None)
         last = state["last_alert"].get(region)
         cooling = last and t0 - parse_iso(last) < cooldown
         lead = (highs or evs)[0]
@@ -458,9 +487,19 @@ def run(cfg: dict, state: dict, news_sources, easa=None, page_get=None,
             state["last_alert"][region] = iso(t0)
             lines = [f"- {e['title']}" + (" [date unverified]" if e.get("date_unverified") else "")
                      for e in (highs or evs)[:5]]
-            alerts.append({"title": f"{region.replace('_', ' ')}: {reason} ({len(evs)} new)",
+            news_alerts.append({"region": region.replace("_", " "), "lead": lines[0],
+                           "title": f"{region.replace('_', ' ')}: {reason} ({len(evs)} new)",
                            "message": "\n".join(lines), "priority": 4 if highs else 3,
                            "click": lead["url"], "tags": ["airplane"] if highs else ["warning"]})
+
+    if len(news_alerts) > 2:  # a regional event: one message, not one per country
+        news_alerts.sort(key=lambda a: -a["priority"])
+        alerts.append({"title": f"{len(news_alerts)} areas: " + ", ".join(a["region"] for a in news_alerts),
+                       "message": "\n".join(f"{a['region']}: {a['lead'][2:]}" for a in news_alerts),
+                       "priority": news_alerts[0]["priority"], "click": news_alerts[0]["click"],
+                       "tags": news_alerts[0]["tags"]})
+    else:
+        alerts.extend({k: v for k, v in a.items() if k not in ("region", "lead")} for a in news_alerts)
 
     # 2. EASA bulletins
     if cfg.get("easa") and easa:
@@ -527,15 +566,24 @@ def run(cfg: dict, state: dict, news_sources, easa=None, page_get=None,
                            "message": "Six consecutive failures. Check the Actions log.",
                            "priority": 2, "click": "", "tags": ["wrench"]})
 
+    day = [x for x in state.get("runs", []) if t0 - parse_iso(x) < timedelta(hours=24)]
+    times = [parse_iso(x) for x in day] + [t0]
+    gap = max([(b - a).total_seconds() / 3600 for a, b in zip(times, times[1:])], default=0)
+    state["runs"] = day + [iso(t0)]
+
     local = t0.astimezone(ZoneInfo(s["timezone"]))
     today = local.date().isoformat()
     if local.hour >= s["digest_hour"] and state.get("last_digest") != today:
         state["last_digest"] = today
         failing = [k for k, v in state["failures"].items() if v]
-        alerts.append({"title": "ME monitor daily check-in",
-                       "message": f"Running. This pass: {len(events)} new events, {len(triggers)} triggers. "
+        low = len(times) < s.get("min_runs_per_day", 36) and len(state.get("digests", [])) > 0
+        state["digests"] = [today]
+        alerts.append({"title": "ME monitor: TOO FEW RUNS" if low else "ME monitor daily check-in",
+                       "message": f"{len(times)} runs in 24 h, longest gap {gap:.1f} h. "
+                                  f"This pass: {len(events)} new events, {len(triggers)} triggers. "
                                   f"Sources failing: {', '.join(failing) or 'none'}.",
-                       "priority": 2, "click": "", "tags": ["white_check_mark"]})
+                       "priority": 4 if low else 2, "click": "",
+                       "tags": ["warning"] if low else ["white_check_mark"]})
 
     if warmup:  # learn the current baseline before alerting, so the first live run doesn't flood
         triggers, alerts = [], []
@@ -569,7 +617,10 @@ def main() -> int:
     cfg = tomllib.loads(Path(a.config).read_text(encoding="utf-8"))
     state_path = Path(a.state)
     state = {**empty_state(), **load_json(state_path, {})}
-    out = run(cfg, state, build_news_sources(cfg), easa=fetch_easa, page_get=http_get, pause=1.5,
+    catchup = catchup_hours(state, now_utc())
+    if catchup:
+        print(f"  catch-up: last run was long ago, also searching the last {catchup} h")
+    out = run(cfg, state, build_news_sources(cfg, catchup=catchup), easa=fetch_easa, page_get=http_get, pause=1.5,
               date_check=make_date_checker())
 
     for line in out["status"]:

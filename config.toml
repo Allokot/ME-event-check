@@ -6,7 +6,9 @@
 [settings]
 timezone = "Europe/Amsterdam"
 cooldown_minutes = 90      # minimum gap between news alerts for the same region
-cluster_threshold = 6      # medium items for one region in one run that escalate to an alert
+cluster_threshold = 6      # medium items for one region within cluster_minutes that escalate to an alert
+cluster_minutes = 60
+min_runs_per_day = 36      # the daily check-in turns into a warning below this (48 are expected)
 max_age_hours = 6          # ignore items published longer ago than this
 max_date_checks = 25       # per run: Google News items whose real publish date is read from the article page
 story_similarity = 0.6     # share of words two headlines must have in common to count as the same story
@@ -88,37 +90,38 @@ exclude = ["polymarket", "odds", "betting", "prediction market", "stocks", "shar
 # Google News searches. Optional: hl, gl, ceid (edition), region (used when a headline names none).
 [[google_news]]
 name = "gn-aviation"
-query = '(airspace OR NOTAM OR "flights suspended" OR "flights cancelled" OR "airport closed") (Iran OR Iraq OR Israel OR Lebanon OR Syria OR Jordan OR Yemen OR Saudi OR UAE OR Qatar OR Bahrain OR Kuwait OR Oman) when:2h'
+query = '(airspace OR NOTAM OR "flights suspended" OR "flights cancelled" OR "airport closed") (Iran OR Iraq OR Israel OR Lebanon OR Syria OR Jordan OR Yemen OR Saudi OR UAE OR Qatar OR Bahrain OR Kuwait OR Oman)'
 [[google_news]]
 name = "gn-security"
-query = '(missile OR airstrike OR "drone attack" OR "air defense") (Iran OR Iraq OR Israel OR Lebanon OR Syria OR Yemen OR Saudi OR UAE OR Qatar OR Bahrain OR Kuwait OR Oman) when:2h'
+query = '(missile OR airstrike OR "drone attack" OR "air defense") (Iran OR Iraq OR Israel OR Lebanon OR Syria OR Yemen OR Saudi OR UAE OR Qatar OR Bahrain OR Kuwait OR Oman)'
 [[google_news]]
 name = "gn-gulf-local"
-query = '(airspace OR flights OR airport OR airline OR missile OR drone) (site:khaleejtimes.com OR site:gulfnews.com OR site:thenationalnews.com OR site:gulf-times.com OR site:thepeninsulaqatar.com OR site:arabnews.com OR site:kuwaittimes.com OR site:timesofoman.com OR site:gdnonline.com) when:2h'
+query = '(airspace OR flights OR airport OR airline OR missile OR drone) (site:khaleejtimes.com OR site:gulfnews.com OR site:thenationalnews.com OR site:gulf-times.com OR site:thepeninsulaqatar.com OR site:arabnews.com OR site:kuwaittimes.com OR site:timesofoman.com OR site:gdnonline.com)'
 [[google_news]]
 name = "gn-levant-local"
-query = '(airspace OR flights OR airport OR airline OR missile OR drone) (site:rudaw.net OR site:kurdistan24.net OR site:shafaq.com OR site:lorientlejour.com OR site:naharnet.com OR site:jordantimes.com OR site:iranintl.com OR site:english.aawsat.com OR site:timesofisrael.com) when:2h'
+query = '(airspace OR flights OR airport OR airline OR missile OR drone) (site:rudaw.net OR site:kurdistan24.net OR site:shafaq.com OR site:lorientlejour.com OR site:naharnet.com OR site:jordantimes.com OR site:iranintl.com OR site:english.aawsat.com OR site:timesofisrael.com)'
 [[google_news]]
 name = "gn-arabic-ae"
-query = '("المجال الجوي" OR "إلغاء الرحلات" OR "تعليق الرحلات" OR "إغلاق مطار" OR صواريخ OR "الدفاع الجوي") when:2h'
+query = '("المجال الجوي" OR "إلغاء الرحلات" OR "تعليق الرحلات" OR "إغلاق مطار" OR صواريخ OR "الدفاع الجوي")'
 hl = "ar"
 gl = "AE"
 ceid = "AE:ar"
 [[google_news]]
 name = "gn-arabic-sa"
-query = '("المجال الجوي" OR "إلغاء الرحلات" OR "تعليق الرحلات" OR "إغلاق مطار" OR صواريخ OR "الدفاع الجوي") when:2h'
+query = '("المجال الجوي" OR "إلغاء الرحلات" OR "تعليق الرحلات" OR "إغلاق مطار" OR صواريخ OR "الدفاع الجوي")'
 hl = "ar"
 gl = "SA"
 ceid = "SA:ar"
 [[google_news]]
 name = "gn-arabic-lb"
-query = '("المجال الجوي" OR "إلغاء الرحلات" OR "تعليق الرحلات" OR "إغلاق مطار" OR صواريخ OR غارة) when:2h'
+query = '("المجال الجوي" OR "إلغاء الرحلات" OR "تعليق الرحلات" OR "إغلاق مطار" OR صواريخ OR غارة)'
 hl = "ar"
 gl = "LB"
 ceid = "LB:ar"
 [[google_news]]
 name = "gn-hebrew"
-query = '("המרחב האווירי" OR "ביטול טיסות" OR טיסות OR טילים OR יירוט OR נתב"ג) when:6h'
+query = '("המרחב האווירי" OR "ביטול טיסות" OR טיסות OR טילים OR יירוט OR נתב"ג)'
+hours = 6
 hl = "he"
 gl = "IL"
 ceid = "IL:he"
