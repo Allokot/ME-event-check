@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main   # a re-run would otherwise start from the old commit
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -46,4 +48,4 @@ jobs:
           git config user.name "me-monitor"
           git config user.email "me-monitor@users.noreply.github.com"
           git commit -m "events $(date -u +%Y-%m-%dT%H:%MZ)"
-          git push
+          git push || { git pull --rebase && git push; }
